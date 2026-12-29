@@ -1,0 +1,13 @@
+node_modules/
+.env*
+*.log
+*.tmp
+*.zip
+*.bin
+coverage/
+data/
+config.yaml
+session.json
+.taverngpt/
+config-before-taverngpt-*.yaml
+.DS_Store

@@ -1,0 +1,9 @@
+.taverngpt-panel [hidden] {display:none!important}
+.taverngpt-panel .tg-actions {display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.taverngpt-panel .tg-actions .menu_button {margin:0;width:auto;min-height:40px;padding:8px 12px;white-space:normal;text-align:center}
+.taverngpt-panel .tg-status {font-weight:600;margin-top:8px;overflow-wrap:anywhere}
+.taverngpt-panel .tg-model {margin-top:12px;opacity:.8;overflow-wrap:anywhere}
+.taverngpt-panel label,.taverngpt-panel small,.taverngpt-panel .tg-usage {display:block;margin:6px 0;line-height:1.45}
+.taverngpt-panel select {width:100%;min-height:40px}
+.taverngpt-panel .tg-usage {padding:6px 0;text-decoration:underline}
+.taverngpt-panel .tg-login {background:#fff;color:#111;border:1px solid #ccc;border-radius:22px;font-weight:600}
