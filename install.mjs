@@ -27,8 +27,15 @@ function install() {
     catch { throw Error('Check config.yaml syntax and SillyTavern dependencies') }
   }
   const config=parseConfig(raw)
-  if (!remove && (config.listen || config.enableUserAccounts || config.disableCsrfProtection))
-    throw Error('Requires localhost, single user and CSRF protection. Check config.yaml')
+  if (!remove && config.enableUserAccounts)
+    throw Error('TavernGPT requires single-user SillyTavern / Нужен однопользовательский режим Таверны')
+  if (!remove && config.disableCsrfProtection)
+    throw Error('CSRF protection required / Включите защиту CSRF в config.yaml')
+  if (!remove && config.listen) {
+    console.warn('TavernGPT keeps listen unchanged. Sign in on the phone via 127.0.0.1.')
+    console.warn('Вход выполняется на телефоне через 127.0.0.1. Ограничьте доступ к Таверне доверенными устройствами.')
+    console.warn('Do not expose SillyTavern to the internet / Не открывайте порт Таверны в интернет.')
+  }
   const plugins=join(root,'plugins')
   const ui=join(root,'public','scripts','extensions','third-party')
   // The in-app installer owns its Git checkout, including updates and deletion.
@@ -65,7 +72,7 @@ function install() {
       mkdirSync(plugins,{recursive:true})
       const server=join(stage,'0')
       mkdirSync(server)
-      for (const name of ['index.mjs','store.mjs','plan.mjs','bridge.mjs'])
+      for (const name of ['index.mjs','store.mjs','plan.mjs','bridge.mjs','lan.mjs'])
         copyFileSync(join(here,'server',name),join(server,name))
       cpSync(join(here,'node_modules','jose'),join(server,'node_modules','jose'),{recursive:true})
       writeFileSync(join(server,marker),'TavernGPT\n')

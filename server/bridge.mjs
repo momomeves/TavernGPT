@@ -60,6 +60,7 @@ export async function bridge(client, listenPort = port) {
         !pass || pass.until < Date.now())
       return json(res,403,{error:{message:'Reconnect TavernGPT / Переподключите TavernGPT'}})
     const stop = new AbortController()
+    stop.remote=pass.remote
     pending.add(stop)
     res.on('close', () => stop.abort())
     try {
@@ -122,7 +123,11 @@ export async function bridge(client, listenPort = port) {
     setModels(list) { models=list },
     models:()=>models,
     reset,
-    issue(model,effort) {
+    revokeRemote() {
+      for (const [key,pass] of tickets) if (pass.remote) tickets.delete(key)
+      for (const task of pending) if (task.remote) task.abort()
+    },
+    issue(model,effort,remote=false) {
       const match=models.find(m=>m.slug===model)
       if (!match) return {error:'model'}
       if (effort && (!levels.includes(effort) || (match.efforts?.length && !match.efforts.includes(effort))))
@@ -130,7 +135,7 @@ export async function bridge(client, listenPort = port) {
       for (const [k,v] of tickets) if (v.until < Date.now()) tickets.delete(k)
       if (tickets.size>=32) return {error:'busy'}
       const ticket=randomBytes(24).toString('hex')
-      tickets.set(ticket,{model,effort,until:Date.now()+30000})
+      tickets.set(ticket,{model,effort,remote,until:Date.now()+30000})
       return {ticket}
     },
     close() { reset(); server.close(); server.closeAllConnections() },

@@ -9,3 +9,7 @@
 .taverngpt-panel .tg-login {background:#fff;color:#111;border:1px solid #ccc;border-radius:22px;font-weight:600}
 .taverngpt-panel .tg-setup textarea {font-family:monospace;font-size:14px;line-height:1.45;width:100%;overflow-wrap:anywhere;user-select:text}
 .taverngpt-panel .tg-setup button {min-height:44px;width:100%;white-space:normal;margin:6px 0}
+.taverngpt-panel .tg-phone,.taverngpt-panel .tg-pc {padding:8px 0;margin:6px 0;border-block:1px solid var(--SmartThemeBorderColor)}
+.taverngpt-panel .tg-code strong {display:block;text-align:center;font:700 1.6rem monospace;letter-spacing:.14em;user-select:text}
+.taverngpt-panel .tg-pin {font-size:16px;text-align:center;width:100%}
+.taverngpt-panel .tg-pc button {width:100%;min-height:42px}

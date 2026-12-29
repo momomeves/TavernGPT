@@ -2,10 +2,12 @@ const key='taverngpt'
 const endpoint='http://127.0.0.1:18471/v1'
 const context=()=>SillyTavern.getContext()
 const tr=(en,ru)=>context().getCurrentLocale()?.toLowerCase().startsWith('ru')?ru:en
-let provider, panel, listener, timer, status, models=[], effort
+let provider, panel, listener, timer, status, models=[], effort, pairTimer
 const errors={
   plugin:['Install the server plugin and restart SillyTavern.','Установите серверный модуль и перезапустите SillyTavern.'],
   local:['Open SillyTavern on localhost as the default user.','Откройте Таверну на localhost под основным профилем.'],
+  pair:['Enter the code from your phone.','Введите код с телефона.'],
+  code:['Code invalid or expired. Request a new one on your phone.','Код неверный или устарел. Получите новый на телефоне.'],
   storage:['Check access to the profile in Termux.','Проверьте доступ к профилю в Termux.'],
   login:['Sign-in failed or expired. Try again.','Вход прерван или время истекло. Повторите вход.'],
   revoke:['Signed out locally. Check access in ChatGPT settings.','Локальный сеанс закрыт. Проверьте доступ в настройках ChatGPT.'],
@@ -117,6 +119,68 @@ async function showSetup(root) {
   root.querySelector('.tg-setup').hidden=false
 }
 
+function pairingControls(body) {
+  const pc=node('div',body,null,'tg-pc')
+  pc.hidden=true
+  node('small',pc,tr(
+    'On the phone, open SillyTavern on 127.0.0.1, sign in, then choose Extensions → TavernGPT → Connect PC. Use trusted Wi-Fi only. HTTP does not encrypt chats.',
+    'На телефоне откройте Таверну через 127.0.0.1, войдите и нажмите «Расширения → TavernGPT → Подключить ПК». Используйте только доверенную сеть. HTTP не шифрует переписку.'))
+  const input=node('input',pc,null,'tg-pin text_pole')
+  input.type='text'
+  input.inputMode='numeric'
+  input.autocomplete='off'
+  input.maxLength=8
+  input.placeholder=tr('8-digit code','8 цифр с телефона')
+  input.setAttribute('aria-label',input.placeholder)
+  input.oninput=()=>{input.value=input.value.replace(/[^0-9]/g,'')}
+  input.onkeydown=e=>{
+    if (e.key==='Enter') {e.preventDefault(); e.stopPropagation(); if (input.value.length===8) void update('pair')}
+  }
+  button(pc,tr('Connect this browser','Подключить этот браузер'),'pair')
+}
+
+function phoneControls(content) {
+  const phone=node('div',content,null,'tg-phone')
+  phone.hidden=true
+  const actions=node('div',phone,null,'tg-actions')
+  button(actions,tr('Connect PC','Подключить ПК'),'code').classList.add('tg-create')
+  button(actions,tr('Disconnect PC','Отключить ПК'),'unpair').classList.add('tg-revoke')
+  node('div',phone,null,'tg-code')
+  node('small',phone,tr(
+    'Only pair on trusted Wi-Fi. HTTP is not encrypted. One browser can use your plan for up to 12 hours or until restart.',
+    'Только для доверенной сети Wi-Fi. HTTP не шифрует данные. Один браузер получит доступ к лимиту подписки на 12 часов или до перезапуска сервера.'))
+}
+
+function renderPairing(root,data) {
+  clearTimeout(pairTimer)
+  const remote=!!data.remote
+  root.querySelector('.tg-pc').hidden=!remote||!!data.sharing
+  root.querySelector('.tg-phone').hidden=!data.lan
+  root.querySelector('.tg-create').hidden=!!data.paired||!!data.code
+  const revoke=root.querySelector('.tg-revoke')
+  revoke.hidden=!data.paired&&!data.code
+  revoke.textContent=data.code?tr('Cancel code','Отменить код'):tr('Disconnect PC','Отключить ПК')
+  const output=root.querySelector('.tg-code')
+  output.replaceChildren()
+  if (data.code) {
+    node('strong',output,data.code)
+    node('small',output,tr('Enter in TavernGPT on the PC within 2 minutes. Keep this code private.',
+      'Введите в TavernGPT на ПК за 2 минуты. Никому не передавайте этот код.'))
+    const expires=Date.now()+120000
+    const check=async()=>{
+      if (root!==panel||!output.firstChild) return
+      if (Date.now()>=expires) {output.replaceChildren(); void update(); return}
+      try {
+        const state=await api('pair-status')
+        if (root!==panel||!output.firstChild) return
+        if (!state.pending) {void update(); return}
+      } catch { /* Retry while this code is visible. */ }
+      if (root===panel&&output.firstChild) pairTimer=setTimeout(check,3000)
+    }
+    pairTimer=setTimeout(check,3000)
+  } else if (data.paired) node('small',output,tr('PC connected','ПК подключён'))
+}
+
 async function update(action='status') {
   clearTimeout(timer)
   const root=panel
@@ -127,10 +191,14 @@ async function update(action='status') {
   try {
     const picker=root.querySelector('.tg-account')
     const account=picker.value==='new'?'new':Number(picker.value)
-    const data=await api(action,action==='login'?{account}:{})
+    const pin=root.querySelector('.tg-pin')
+    const body=action==='login'?{account}:action==='pair'?{code:pin.value}:{}
+    if (action==='pair') pin.value=''
+    const data=await api(action,body)
     if (root!==panel) return
     root.querySelector('.tg-setup').hidden=true
-    root.querySelector('.tg-controls').hidden=data.error==='plugin'
+    renderPairing(root,data)
+    root.querySelector('.tg-controls').hidden=data.error==='plugin'||data.error==='local'||(data.remote&&!data.sharing)
     if (data.error==='plugin') {
       status.textContent=message('plugin')
       open.removeAttribute('href')
@@ -152,8 +220,8 @@ async function update(action='status') {
     picker.value=String(data.selected??0)
     if (!waiting) open.removeAttribute('href')
     open.hidden=!waiting||!open.hasAttribute('href')
-    root.querySelector('.tg-login').hidden=waiting||!!data.sharing
-    root.querySelector('.tg-refresh').hidden=waiting||!data.sharing
+    root.querySelector('.tg-login').hidden=waiting||!!data.sharing||!!data.remote
+    root.querySelector('.tg-refresh').hidden=waiting||!data.sharing||!!data.remote
     root.querySelector('.tg-logout').hidden=waiting||!data.connected
     root.querySelector('.tg-cancel').hidden=!waiting
     models=data.models||[]
@@ -184,6 +252,7 @@ async function prepare(body,metadata) {
     const value=context().extensionSettings[key]?.effort || ''
     const result=await api('ticket',{model:body.model,effort:value})
     if (!/^[a-f0-9]{48}$/.test(result.ticket||'')) {
+      if (result.error==='pair') void update()
       status.textContent=message(result.error)
       toastr.error(status.textContent,'TavernGPT')
       body.messages=[]
@@ -224,6 +293,7 @@ export function activate() {
   status=node('div',body,'…','tg-status')
   status.setAttribute('role','status')
   setupGuide(body)
+  pairingControls(body)
   const content=node('div',body,null,'tg-controls')
   content.hidden=true
   const account=node('label',content,tr('ChatGPT account','Аккаунт ChatGPT'))
@@ -241,6 +311,7 @@ export function activate() {
     b.classList.add('tg-'+action)
     b.hidden=true
   }
+  phoneControls(content)
   node('small',content,tr('Choose Chat Completion → TavernGPT, connect and select a model.',
     'В подключениях выберите Chat Completion → TavernGPT, подключитесь и выберите модель.'))
   node('div',content,null,'tg-model')
@@ -265,6 +336,7 @@ export function activate() {
 export function disable() {
   const ctx=context()
   clearTimeout(timer)
+  clearTimeout(pairTimer)
   if (listener) ctx.eventSource.removeListener(ctx.eventTypes.CHAT_COMPLETION_SETTINGS_READY,listener)
   ctx.eventSource.removeListener(ctx.eventTypes.CHATCOMPLETION_MODEL_CHANGED,renderEffort)
   provider?.unregister()

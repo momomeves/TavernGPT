@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { createPlanClient } from './plan.mjs'
 import { privateStore } from './store.mjs'
 import { bridge, port } from './bridge.mjs'
+import { connection, pairing } from './lan.mjs'
 
 export const info = {
   id:'taverngpt', name:'TavernGPT', description:'Local ChatGPT plan provider for SillyTavern',
@@ -10,22 +11,18 @@ export const info = {
 let stop
 export function exit() { stop?.() }
 
-function local(req) {
-  if (req.user?.profile?.handle !== 'default-user' || !req.user.profile.admin) return false
-  if (!['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress)) return false
-  const host=req.headers.host
-  return /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(host) &&
-    ['http://'+host,'https://'+host].includes(req.headers.origin) &&
-    req.headers['x-taverngpt']==='1' && req.is('application/json')
-}
-
-export async function start(router, { directory, request, listenPort=port }) {
+export async function start(router, { directory, request, listenPort=port, lan=false }) {
   let login, lastError
+  const pc=pairing()
   const client=createPlanClient({
     name:'TavernGPT', store:privateStore(directory), request,
     openBrowser:url=>login.resolve({url}),
   })
   const relay=await bridge(client,listenPort)
+  function revokePC() {
+    pc.clear()
+    relay.revokeRemote()
+  }
   async function refresh() {
     const list=await client.listModels()
     relay.setModels(list)
@@ -33,6 +30,7 @@ export async function start(router, { directory, request, listenPort=port }) {
   }
   function begin(account) {
     if (login) return {error:'busy'}
+    revokePC()
     const pending=Promise.withResolvers()
     const controller=new AbortController()
     login={...pending,controller}
@@ -56,12 +54,27 @@ export async function start(router, { directory, request, listenPort=port }) {
   }
   router.post('/:action',async(req,res)=>{
     res.set('Cache-Control','no-store')
-    if (!local(req)) return res.status(403).json({error:'local'})
+    const device=connection(req)
+    if (!device || (!device.phone&&!lan)) return res.status(403).json({error:'local'})
     const action=req.params.action
     try {
+      if (!device.phone) {
+        if (!['pair','status','ticket'].includes(action)) return res.status(403).json({error:'local'})
+        if (action==='pair') {
+          if (!pc.accept(device,req.session,req.body?.code))
+            return res.status(403).json({remote:true,error:'code'})
+          relay.revokeRemote()
+        }
+        if (!pc.matches(device,req.session))
+          return res.status(403).json({remote:true,error:'pair'})
+        if (action==='ticket') return res.json(relay.issue(req.body.model,req.body.effort,true))
+        return res.json({remote:true,sharing:true,models:relay.models()})
+      }
+      if (action==='pair-status') return res.json({pending:pc.pending()})
       if (action==='login') return res.json(await begin(req.body.account))
       if (action==='cancel') login?.controller.abort()
       if (action==='logout') {
+        revokePC()
         login?.controller.abort()
         relay.reset()
         lastError=undefined
@@ -70,19 +83,24 @@ export async function start(router, { directory, request, listenPort=port }) {
       }
       if (login) return res.json({pending:true})
       if (action==='ticket') return res.json(relay.issue(req.body.model,req.body.effort))
-      if (!['status','refresh','cancel'].includes(action)) return res.sendStatus(404)
+      if (action==='unpair') revokePC()
+      if (!['status','refresh','cancel','code','unpair'].includes(action)) return res.sendStatus(404)
       const state=await client.status()
       if (action==='refresh') lastError=undefined
-      if (!state.sharing) relay.reset()
+      if (!state.sharing) { revokePC(); relay.reset() }
       else if (action==='refresh' || (!relay.models().length&&!lastError)) {
         try { await refresh() } catch { lastError='catalog' }
       }
-      return res.json({...state,models:relay.models(),error:lastError})
+      const offer=lan && state.sharing && !login && relay.models().length>0
+      const code=offer && !pc.active() && action==='code' ? pc.issue() : undefined
+      return res.json({...state,models:relay.models(),error:lastError,lan:offer,paired:pc.active(),code})
     } catch { return res.status(500).json({error:'storage'}) }
   })
   return ()=>{login?.controller.abort();relay.close()}
 }
 
 export async function init(router) {
-  stop=await start(router,{directory:join(homedir(),'.taverngpt')})
+  const args=globalThis.COMMAND_LINE_ARGS
+  if (args?.disableCsrf) throw new Error('TavernGPT requires CSRF protection')
+  stop=await start(router,{directory:join(homedir(),'.taverngpt'),lan:args?.listen===true})
 }
