@@ -20,6 +20,7 @@ async function api(action,body={}) {
     method:'POST', headers:{...context().getRequestHeaders(),'X-TavernGPT':'1'},
     body:JSON.stringify(body),cache:'no-store',redirect:'error',signal:AbortSignal.timeout(30000),
   })
+  if (res.status===404) return {error:'plugin'}
   return res.json()
 }
 
@@ -75,6 +76,47 @@ function button(parent,text,action) {
   return item
 }
 
+function setupGuide(parent) {
+  const guide=node('div',parent,null,'tg-setup')
+  guide.hidden=true
+  node('small',guide,tr(
+    'For a local installation in ~/SillyTavern, copy this command, stop SillyTavern in Termux with Ctrl+C, then paste and run it. This enables server plugins and restarts SillyTavern. Only use trusted plugins.',
+    'Если Таверна в ~/SillyTavern, скопируйте команду. В Termux остановите Таверну через Ctrl+C, вставьте команду и нажмите Enter. Она включит серверные плагины и перезапустит Таверну. Используйте только доверенные плагины.'))
+  const field=node('textarea',guide,null,'text_pole')
+  field.readOnly=true
+  field.rows=4
+  field.setAttribute('aria-label',tr('Termux command','Команда для Termux'))
+  const label=tr('Copy command','Скопировать команду')
+  const copy=node('button',guide,label,'menu_button')
+  copy.type='button'
+  copy.onclick=async()=>{
+    try {
+      await navigator.clipboard.writeText(field.value)
+      copy.textContent=tr('Copied','Скопировано')
+    } catch {
+      field.focus()
+      field.select()
+      copy.textContent=tr('Copy the selected text','Скопируйте выделенный текст')
+    }
+  }
+  node('small',guide,tr('Reload this page after startup.','После запуска обновите эту страницу.'))
+  button(guide,tr('Check again','Проверить ещё раз'),'status')
+  return guide
+}
+
+async function showSetup(root) {
+  const field=root.querySelector('.tg-setup textarea')
+  let directory='data/default-user/extensions'
+  try {
+    const response=await fetch('/api/extensions/discover',{cache:'no-store',signal:AbortSignal.timeout(5000)})
+    const list=await response.json()
+    const item=list.find(e=>e.name==='third-party/TavernGPT')
+    if (item?.type==='global') directory='public/scripts/extensions/third-party'
+  } catch { /* Default single-user installation. */ }
+  field.value='cd ~/SillyTavern && bash '+directory+'/TavernGPT/install.sh && bash start.sh'
+  root.querySelector('.tg-setup').hidden=false
+}
+
 async function update(action='status') {
   clearTimeout(timer)
   const root=panel
@@ -87,6 +129,14 @@ async function update(action='status') {
     const account=picker.value==='new'?'new':Number(picker.value)
     const data=await api(action,action==='login'?{account}:{})
     if (root!==panel) return
+    root.querySelector('.tg-setup').hidden=true
+    root.querySelector('.tg-controls').hidden=data.error==='plugin'
+    if (data.error==='plugin') {
+      status.textContent=message('plugin')
+      open.removeAttribute('href')
+      await showSetup(root)
+      return
+    }
     if (data.url) {
       const url=new URL(data.url)
       if (url.origin!=='https://auth.openai.com'||url.pathname!=='/api/accounts/authorize') throw Error()
@@ -117,7 +167,7 @@ async function update(action='status') {
     if (data.sharing) confirmPlan()
   } catch {
     if (panel===root) {
-      status.textContent=message('plugin')
+      status.textContent=tr('Cannot reach SillyTavern. Reload this page.','Нет связи с Таверной. Обновите страницу.')
       if (open.hasAttribute('href')) timer=setTimeout(()=>void update(),3500)
     }
   } finally { for (const b of buttons) b.disabled=false }
@@ -147,6 +197,11 @@ async function prepare(body,metadata) {
   }
 }
 
+export function installed() {
+  toastr.info(tr('Finish setup under Extensions → TavernGPT.',
+    'Завершите настройку в разделе «Расширения → TavernGPT».'),'TavernGPT')
+}
+
 export function activate() {
   if (provider) return
   const ctx=context()
@@ -165,9 +220,12 @@ export function activate() {
   const head=node('div',drawer,null,'inline-drawer-toggle inline-drawer-header')
   node('b',head,'TavernGPT')
   node('div',head,null,'inline-drawer-icon fa-solid fa-circle-chevron-down down')
-  const content=node('div',drawer,null,'inline-drawer-content')
-  status=node('div',content,'…','tg-status')
+  const body=node('div',drawer,null,'inline-drawer-content')
+  status=node('div',body,'…','tg-status')
   status.setAttribute('role','status')
+  setupGuide(body)
+  const content=node('div',body,null,'tg-controls')
+  content.hidden=true
   const account=node('label',content,tr('ChatGPT account','Аккаунт ChatGPT'))
   account.hidden=true
   node('select',account,null,'text_pole tg-account')

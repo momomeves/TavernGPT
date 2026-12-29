@@ -7,3 +7,5 @@
 .taverngpt-panel select {width:100%;min-height:40px}
 .taverngpt-panel .tg-usage {padding:6px 0;text-decoration:underline}
 .taverngpt-panel .tg-login {background:#fff;color:#111;border:1px solid #ccc;border-radius:22px;font-weight:600}
+.taverngpt-panel .tg-setup textarea {font-family:monospace;font-size:14px;line-height:1.45;width:100%;overflow-wrap:anywhere;user-select:text}
+.taverngpt-panel .tg-setup button {min-height:44px;width:100%;white-space:normal;margin:6px 0}

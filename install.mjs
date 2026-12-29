@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { constants, existsSync, lstatSync, readFileSync, writeFileSync, copyFileSync,
+import { constants, existsSync, lstatSync, realpathSync, readFileSync, writeFileSync, copyFileSync,
   cpSync, mkdtempSync, renameSync, readdirSync, mkdirSync, rmSync, chmodSync } from 'node:fs'
 import { homedir } from 'node:os'
 
@@ -31,7 +31,15 @@ function install() {
     throw Error('Requires localhost, single user and CSRF protection. Check config.yaml')
   const plugins=join(root,'plugins')
   const ui=join(root,'public','scripts','extensions','third-party')
-  const paths=[join(plugins,'TavernGPT'),join(ui,'TavernGPT')]
+  // The in-app installer owns its Git checkout, including updates and deletion.
+  // Only install the server there. Standalone installations still get both parts.
+  const globalUI=join(ui,'TavernGPT')
+  const localUI=join(root,'data','default-user','extensions','TavernGPT')
+  const fromExtension=[localUI,globalUI].some(p=>existsSync(p)&&realpathSync(p)===realpathSync(here))
+  const managedByST=fromExtension || [localUI,globalUI].some(p=>
+    existsSync(join(p,'.git')) && existsSync(join(p,'manifest.json')))
+  const paths=[join(plugins,'TavernGPT')]
+  if (!managedByST) paths.push(globalUI)
   for (const p of paths) {
     if (existsSync(p) && (lstatSync(p).isSymbolicLink() || !existsSync(join(p,marker))))
       throw Error('Existing unmanaged folder / Папка занята: '+p)
@@ -55,17 +63,20 @@ function install() {
   try {
     if (!remove) {
       mkdirSync(plugins,{recursive:true})
-      mkdirSync(ui,{recursive:true})
       const server=join(stage,'0')
       mkdirSync(server)
       for (const name of ['index.mjs','store.mjs','plan.mjs','bridge.mjs'])
         copyFileSync(join(here,'server',name),join(server,name))
       cpSync(join(here,'node_modules','jose'),join(server,'node_modules','jose'),{recursive:true})
-      const frontend=join(stage,'1')
-      mkdirSync(frontend)
-      for (const name of ['manifest.json','index.js','style.css'])
-        copyFileSync(join(here,'ui',name),join(frontend,name))
-      for (const part of [frontend,server]) writeFileSync(join(part,marker),'TavernGPT\n')
+      writeFileSync(join(server,marker),'TavernGPT\n')
+      if (!managedByST) {
+        mkdirSync(ui,{recursive:true})
+        const frontend=join(stage,'1')
+        mkdirSync(frontend)
+        for (const name of ['manifest.json','index.js','style.css'])
+          copyFileSync(join(here,name),join(frontend,name))
+        writeFileSync(join(frontend,marker),'TavernGPT\n')
+      }
     }
     if (enable) {
       const privateDir=join(homedir(),'.taverngpt')
@@ -99,7 +110,8 @@ function install() {
     if (cleanup) rmSync(stage,{recursive:true,force:true})
     else console.error('Recovery folder:',stage)
   }
-  console.log(remove?'TavernGPT removed. Check enableServerPlugins in config.yaml.':
+  if (managedByST) console.log('Manage the UI extension in SillyTavern / Интерфейс обновляется и удаляется в Таверне.')
+  console.log(remove?'TavernGPT plugin removed. Check enableServerPlugins in config.yaml.':
     'TavernGPT installed. Restart SillyTavern → Extensions → TavernGPT.')
 }
 try { install() } catch (e) { console.error(e.message); process.exitCode=1 }
